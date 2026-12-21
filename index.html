@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudBlocks 배포 앱</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap">
+  <style>
+    :root {
+      --grey-50: #f9fafb; --grey-100: #f2f4f6; --grey-200: #e5e8eb;
+      --grey-600: #6b7684; --grey-800: #333d4b; --grey-900: #191f28;
+      --blue-50: #e8f3ff; --blue-700: #1b64da;
+      --green-50: #eafaf2; --green-700: #027a48;
+      --red-50: #ffeeee; --red-700: #c92a35;
+      font-family: 'Inter', 'Noto Sans KR', 'Pretendard', system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px 20px;
+           background: #ffffff; color: var(--grey-900); word-break: keep-all; }
+    main { width: 100%; max-width: 540px; display: flex; flex-direction: column; gap: 24px; }
+    .hero { display: flex; flex-direction: column; gap: 10px; }
+    .badge { align-self: flex-start; padding: 6px 12px; border-radius: 10px;
+             background: var(--blue-50); color: var(--blue-700); font-weight: 700; font-size: 14px; }
+    h1 { margin: 0; font-size: 30px; line-height: 42px; font-weight: 700; letter-spacing: -0.025em; }
+    .sub { margin: 0; font-size: 15px; line-height: 24px; color: var(--grey-600); }
+    .meta { font-size: 13px; color: var(--grey-600); font-family: ui-monospace, Consolas, monospace; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .stat { padding: 18px 16px; border-radius: 20px; background: var(--grey-50);
+            display: flex; flex-direction: column; gap: 4px; }
+    .stat span { font-size: 13px; font-weight: 600; color: var(--grey-600); }
+    .stat strong { font-size: 30px; line-height: 36px; font-weight: 700; letter-spacing: -0.02em;
+                   font-variant-numeric: tabular-nums; color: var(--grey-900); }
+    .stat.ok { background: var(--green-50); }
+    .stat.ok strong { color: var(--green-700); }
+    .stat.bad strong { color: var(--red-700); }
+    .stat.bad.has-err { background: var(--red-50); }
+    .log-box { background: var(--grey-50); border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+    .log-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .log-title { font-size: 15px; font-weight: 700; color: var(--grey-900); }
+    .reset-btn { border: 0; background: var(--grey-100); color: var(--grey-800); padding: 6px 12px;
+                 border-radius: 8px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .reset-btn:hover { background: var(--grey-200); }
+    .rows { display: flex; flex-direction: column; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0;
+           border-bottom: 1px solid var(--grey-100); font-size: 13.5px; }
+    .row:last-child { border-bottom: 0; padding-bottom: 0; }
+    .row code { font-family: ui-monospace, Consolas, monospace; color: var(--grey-600); font-size: 12.5px; }
+    .row.err span { color: var(--red-700); font-weight: 600; }
+    .empty { font-size: 14px; color: var(--grey-600); }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="hero">
+      <span class="badge" id="version">버전 확인 중…</span>
+      <h1>CloudBlocks로<br>자동 배포된 앱이에요</h1>
+      <p class="sub"><code>version.txt</code>를 바꿔 push하면 무중단으로 새 버전이 반영돼요.</p>
+      <div class="meta">현재 커밋: <span id="commit">-</span></div>
+    </div>
+
+    <div class="stats">
+      <div class="stat ok"><span>응답 성공</span><strong id="ok-count">0</strong></div>
+      <div class="stat bad" id="err-card"><span>응답 실패</span><strong id="err-count">0</strong></div>
+      <div class="stat"><span>버전 전환</span><strong id="switch-count">0</strong></div>
+    </div>
+
+    <section class="log-box">
+      <div class="log-head">
+        <div class="log-title">실시간 무중단 확인 기록</div>
+        <button class="reset-btn" id="reset-btn" type="button">카운터 초기화</button>
+      </div>
+      <div class="rows" id="history"><div class="empty">0.5초마다 /version.txt 를 확인해 무중단 교체를 기록해요.</div></div>
+    </section>
+  </main>
+
+  <script>
+    let ok = 0;
+    let err = 0;
+    let switches = 0;
+    let lastVer = null;
+    let wasError = false;
+    const events = [];
+
+    function nowStr() {
+      const d = new Date();
+      return d.toTimeString().slice(0, 8) + '.' + Math.floor(d.getMilliseconds() / 100);
+    }
+
+    function renderEvents() {
+      const box = document.getElementById('history');
+      box.replaceChildren();
+      if (!events.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = '0.5초마다 /version.txt 를 확인해 무중단 교체를 기록해요.';
+        box.append(empty);
+        return;
+      }
+      for (const ev of events.slice(0, 15)) {
+        const row = document.createElement('div');
+        row.className = ev.isErr ? 'row err' : 'row';
+        const left = document.createElement('span');
+        left.textContent = ev.text;
+        const right = document.createElement('code');
+        right.textContent = ev.time;
+        row.append(left, right);
+        box.append(row);
+      }
+    }
+
+    document.getElementById('reset-btn').addEventListener('click', () => {
+      ok = 0;
+      err = 0;
+      switches = 0;
+      wasError = false;
+      events.length = 0;
+      document.getElementById('ok-count').textContent = '0';
+      document.getElementById('err-count').textContent = '0';
+      document.getElementById('switch-count').textContent = '0';
+      document.getElementById('err-card').classList.remove('has-err');
+      if (lastVer !== null) {
+        events.unshift({ time: nowStr(), text: `시작: ${lastVer}`, isErr: false });
+      }
+      renderEvents();
+    });
+
+    async function poll() {
+      try {
+        const [vRes, cRes] = await Promise.all([
+          fetch('/version.txt?t=' + Date.now(), { cache: 'no-store' }),
+          fetch('/commit.txt?t=' + Date.now(), { cache: 'no-store' }),
+        ]);
+        if (!vRes.ok) throw new Error('HTTP ' + vRes.status);
+        const ver = (await vRes.text()).trim();
+        const sha = cRes.ok ? (await cRes.text()).trim() : '-';
+        ok += 1;
+        document.getElementById('version').textContent = ver;
+        document.getElementById('commit').textContent = sha;
+        document.getElementById('ok-count').textContent = String(ok);
+
+        if (lastVer === null) {
+          events.unshift({ time: nowStr(), text: `시작: ${ver} (${sha})`, isErr: false });
+          renderEvents();
+        } else if (wasError) {
+          events.unshift({ time: nowStr(), text: `응답 다시 성공 (${ver})`, isErr: false });
+          renderEvents();
+        } else if (lastVer !== ver) {
+          switches += 1;
+          document.getElementById('switch-count').textContent = String(switches);
+          events.unshift({ time: nowStr(), text: `${lastVer} → ${ver} (${sha})`, isErr: false });
+          renderEvents();
+        }
+        wasError = false;
+        lastVer = ver;
+      } catch (e) {
+        err += 1;
+        wasError = true;
+        document.getElementById('err-count').textContent = String(err);
+        document.getElementById('err-card').classList.add('has-err');
+        events.unshift({ time: nowStr(), text: `응답 실패 (${e.message})`, isErr: true });
+        renderEvents();
+      }
+    }
+
+    poll();
+    setInterval(poll, 500);
+  </script>
+</body>
+</html>
